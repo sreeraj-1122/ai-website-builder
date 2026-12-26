@@ -12,7 +12,7 @@ import { useTheme } from "@/lib/theme-store";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 export const Route = createFileRoute("/editor/$id")({
@@ -38,6 +38,7 @@ function EditorPage() {
   const { id } = Route.useParams();
   const { theme } = useTheme();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const { data: project, isLoading } = useQuery({
     queryKey: ["website", id],
@@ -96,6 +97,64 @@ function EditorPage() {
     onError: () => toast.error("Update failed")
   });
 
+  const { mutateAsync: deployWebsite, isPending: deploying } = useMutation({
+    mutationFn: async () => {
+      const res = await api.get(`/api/website/deploy/${id}`);
+      return res.data as { url: string };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["website", id] });
+    },
+  });
+
+  const toPublicUrl = (rawUrl?: string) => {
+    if (project?.slug) {
+      return `${window.location.origin}/site/${project.slug}`;
+    }
+    if (!rawUrl) return "";
+    try {
+      const parsed = new URL(rawUrl);
+      return `${window.location.origin}${parsed.pathname}`;
+    } catch {
+      return rawUrl;
+    }
+  };
+
+  const handleShare = async () => {
+    if (deploying) return;
+    try {
+      let publicUrl = toPublicUrl(project?.deployUrl);
+      if (!publicUrl) {
+        const data = await deployWebsite();
+        publicUrl = toPublicUrl(data.url);
+      }
+      if (!publicUrl) {
+        toast.error("Unable to generate share link");
+        return;
+      }
+      await navigator.clipboard?.writeText(publicUrl);
+      toast.success("Website link copied");
+    } catch {
+      toast.error("Failed to share website");
+    }
+  };
+
+  const handleDeploy = async () => {
+    if (deploying) return;
+    try {
+      const data = await deployWebsite();
+      const publicUrl = toPublicUrl(data.url);
+      if (publicUrl) {
+        await navigator.clipboard?.writeText(publicUrl);
+        toast.success("Website deployed & link copied");
+      } else {
+        toast.success("Website deployed");
+      }
+    } catch {
+      toast.error("Deploy failed");
+    }
+  };
+
   const send = () => {
     const text = input.trim();
     if (!text || thinking) return;
@@ -134,8 +193,8 @@ function EditorPage() {
         <div className="flex items-center gap-1">
           <ThemeToggle size="small" />
           <Tooltip title="Reload preview"><IconButton size="small" onClick={() => setPreviewKey((k) => k + 1)}><RotateCcw size={15} /></IconButton></Tooltip>
-          <Button size="small" variant="outlined" startIcon={<Share2 size={14} />} sx={{ ml: 0.5 }} onClick={() => { navigator.clipboard?.writeText(location.href); toast.success("Link copied"); }}>Share</Button>
-          <Button size="small" variant="contained" startIcon={<Play size={14} />} sx={{ background: "linear-gradient(135deg,#6366f1,#a855f7)" }} onClick={() => toast.success("Deploy started")}>Deploy</Button>
+          <Button size="small" variant="outlined" startIcon={<Share2 size={14} />} sx={{ ml: 0.5 }} disabled={deploying} onClick={handleShare}>Share</Button>
+          <Button size="small" variant="contained" startIcon={<Play size={14} />} sx={{ background: "linear-gradient(135deg,#6366f1,#a855f7)" }} disabled={deploying} onClick={handleDeploy}>{deploying ? "Deploying..." : "Deploy"}</Button>
           <IconButton size="small" onClick={(e) => setMenu(e.currentTarget)}><MoreHorizontal size={16} /></IconButton>
           <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)}>
             <MenuItem onClick={() => { downloadZip(project?.title || "project", files); setMenu(null); }}><Download size={14} style={{ marginRight: 8 }} /> Download ZIP</MenuItem>
